@@ -2,12 +2,6 @@
 
 <img src="docs/clock-in-readme-banner.svg" alt="Clock In — Workforce time, attendance and shift management" width="100%" />
 
-# ⏱️ Clock In
-
-### Workforce time, attendance, and shift management
-
-**Clock in with confidence. Keep every shift, break, and report in one place.**
-
 ![Expo](https://img.shields.io/badge/mobile-Expo-4630EB?logo=expo&logoColor=white)
 ![API](https://img.shields.io/badge/API-Fastify-111111?logo=fastify&logoColor=white)
 ![Dashboard](https://img.shields.io/badge/dashboard-React-149ECA?logo=react&logoColor=white)
