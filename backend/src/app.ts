@@ -8,15 +8,23 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { z, ZodError } from 'zod';
 import type { AppConfig } from './config/env.js';
 import { AppError } from './lib/errors.js';
+import { calendarDateToUtc, formatCalendarDate, parseCalendarDate, periodStart, zonedStartOfDay } from './lib/time.js';
 
 interface Principal { readonly id: string; readonly email: string; readonly role: string; readonly profile: Record<string, unknown>; }
 declare module 'fastify' { interface FastifyRequest { principal: Principal | null; } interface FastifyInstance { supabase: SupabaseClient; authenticate: (request: FastifyRequest) => Promise<void>; requireStaff: (request: FastifyRequest) => Promise<void>; } }
-const registerSchema = z.object({ name: z.string().trim().min(2).max(100), email: z.string().email(), password: z.string().min(8).max(72).regex(/[A-Za-z]/u).regex(/[0-9]/u) }).strict();
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) }).strict();
 const shiftSchema = z.object({ user_id: z.string().uuid(), planned_start: z.string().datetime(), planned_end: z.string().datetime(), location: z.string().trim().min(1).max(120) }).strict();
 const correctionSchema = z.object({ clock_in: z.string().datetime().optional(), clock_out: z.string().datetime().optional(), note: z.string().trim().min(3).max(500) }).strict();
 const idSchema = z.object({ id: z.string().uuid() }).strict();
 const requestSchema = z.object({ page: z.coerce.number().int().positive().default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20), from: z.string().datetime().optional(), to: z.string().datetime().optional(), status: z.enum(['pending','approved','corrected']).optional(), userId: z.string().uuid().optional() }).passthrough();
+const reportDateSchema = z.string().refine((value) => Boolean(parseCalendarDate(value)) || z.string().datetime().safeParse(value).success, 'Expected a date (YYYY-MM-DD) or ISO timestamp');
+const reportQuerySchema = z.object({ from: reportDateSchema, to: reportDateSchema, userId: z.string().uuid().optional(), groupBy: z.enum(['day','week','month']).default('day') }).strict();
+const reportBoundary = (value: string, timeZone: string, endExclusive: boolean): Date => {
+  const calendarDate = parseCalendarDate(value);
+  if (!calendarDate) return new Date(value);
+  const civilDate = new Date(Date.UTC(calendarDate.year, calendarDate.month - 1, calendarDate.day + Number(endExclusive)));
+  return calendarDateToUtc({ year: civilDate.getUTCFullYear(), month: civilDate.getUTCMonth() + 1, day: civilDate.getUTCDate() }, timeZone);
+};
 type LooseRecord = Record<string, unknown>;
 const unwrap = <T>(result: { data: T; error: { message: string; code?: string } | null }): T => {
   if (result.error) {
@@ -76,15 +84,8 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ statusCode: 404, error: 'Not Found', message: 'Route not found' }));
   if (config.ENABLE_DOCS) { await app.register(swagger, { openapi: { info: { title: 'Clock In API', version: '1.0.0' } } }); await app.register(swaggerUi, { routePrefix: '/docs' }); }
   app.get('/health', async () => ({ status: 'ok', time: new Date().toISOString() }));
-  app.post('/auth/register', { config: { rateLimit: { max: 10 } } }, async (request, reply) => {
-    const body = registerSchema.parse(request.body);
-    const creation = await supabase.auth.admin.createUser({ email: body.email, password: body.password, email_confirm: true, user_metadata: { name: body.name } });
-    if (creation.error || !creation.data.user) throw new AppError(409, 'Could not create account');
-    const created = creation.data;
-    const signed = await authClient.auth.signInWithPassword({ email: body.email, password: body.password });
-    if (signed.error || !signed.data.session) throw new AppError(400, 'Could not create session');
-    const row = unwrap(await supabase.from('profiles').select('*').eq('id', created.user.id).single()) as LooseRecord;
-    return reply.code(201).send({ user: profileFor(created.user, row), session: signed.data.session });
+  app.post('/auth/register', async () => {
+    throw new AppError(403, 'Public sign-up is disabled. Ask an administrator to create your employee account.');
   });
   app.post('/auth/login', { config: { rateLimit: { max: 10 } } }, async (request) => {
     const body = loginSchema.parse(request.body);
@@ -146,18 +147,19 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     if (request.principal?.role !== 'admin') throw new AppError(403, 'Admin access required to delete employees');
     const params = idSchema.parse(request.params);
     if (params.id === request.principal?.id) throw new AppError(400, 'You cannot delete your own account');
-    const query = z.object({ force: z.string().optional() }).passthrough().parse(request.query);
-    if (query.force !== 'true') {
-      const [entriesRes, shiftsRes] = await Promise.all([
-        supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
-        supabase.from('shifts').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
-      ]);
-      if ((entriesRes.count ?? 0) > 0 || (shiftsRes.count ?? 0) > 0) {
-        throw new AppError(409, 'This employee has attendance or shift history. Deactivate the account to preserve records, or confirm permanent deletion.');
-      }
+    const [entriesRes, shiftsRes] = await Promise.all([
+      supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
+      supabase.from('shifts').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
+    ]);
+    if (entriesRes.error || shiftsRes.error) throw new AppError(500, 'Could not verify employee history before deletion');
+    if ((entriesRes.count ?? 0) > 0 || (shiftsRes.count ?? 0) > 0) {
+      throw new AppError(409, 'This employee has attendance or shift history. Deactivate the account to preserve all records.');
     }
     const deleted = await supabase.auth.admin.deleteUser(params.id);
-    if (deleted.error) throw new AppError(400, 'Could not delete employee account');
+    if (deleted.error) {
+      if (deleted.error.code === '23503') throw new AppError(409, 'Employee records prevent permanent deletion. Deactivate the account to preserve all records.');
+      throw new AppError(400, 'Could not delete employee account');
+    }
     return { message: 'Employee deleted' };
   });
   app.patch('/profiles/me', { preHandler: app.authenticate }, async (request) => {
@@ -200,7 +202,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   });
   app.get('/time-entries/current', { preHandler: app.authenticate }, async (request) => {
     const entry = unwrap(await supabase.from('time_entries').select('*, breaks(*)').eq('user_id', request.principal?.id).is('clock_out', null).maybeSingle());
-    const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+    const dayStart = zonedStartOfDay(new Date(), config.APP_TIMEZONE);
     const shift = unwrap(await supabase.from('shifts').select('*').eq('user_id', request.principal?.id).eq('status', 'planned').gte('planned_start', dayStart.toISOString()).order('planned_start').limit(1).maybeSingle());
     return { entry, shift, serverTime: new Date().toISOString(), breakRulesProgress: await supabase.from('break_rules').select('*').eq('is_active', true) };
   });
@@ -271,8 +273,12 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     return unwrap(await supabase.from('time_entries').update({ status: 'approved', approved_by: request.principal?.id, approved_at: new Date().toISOString() }).eq('id', params.id).select().single());
   });
   app.get('/reports/summary', { preHandler: app.requireStaff }, async (request) => {
-    const query = z.object({ from: z.string().datetime(), to: z.string().datetime(), userId: z.string().uuid().optional(), groupBy: z.enum(['day','week','month']).default('day') }).strict().parse(request.query);
-    let builder = supabase.from('time_entries').select('*, breaks(*), employee:profiles!time_entries_user_id_fkey(id,name)').not('clock_out', 'is', null).gte('clock_in', query.from).lte('clock_in', query.to);
+    const query = reportQuerySchema.parse(request.query);
+    const fromBoundary = reportBoundary(query.from, config.APP_TIMEZONE, false);
+    const toBoundary = reportBoundary(query.to, config.APP_TIMEZONE, parseCalendarDate(query.to) !== null);
+    if (fromBoundary >= toBoundary) throw new AppError(400, 'Report start must be before the end');
+    let builder = supabase.from('time_entries').select('*, breaks(*), employee:profiles!time_entries_user_id_fkey(id,name)').not('clock_out', 'is', null).gte('clock_in', fromBoundary.toISOString());
+    builder = parseCalendarDate(query.to) ? builder.lt('clock_in', toBoundary.toISOString()) : builder.lte('clock_in', toBoundary.toISOString());
     if (query.userId) builder = builder.eq('user_id', query.userId);
     const rows = unwrap(await builder) as LooseRecord[];
     const records = rows.map((row) => {
@@ -280,28 +286,55 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       const start = new Date(String(row['clock_in'])); const end = new Date(String(row['clock_out']));
       const breakMinutes = breaks.reduce((sum, item) => sum + Math.max(0, (new Date(String(item['end_at'] ?? end)).getTime() - new Date(String(item['start_at'])).getTime()) / 60_000), 0);
       const workMinutes = Math.max(0, (end.getTime() - start.getTime()) / 60_000 - breakMinutes);
-      return { row, start, workMinutes, breakMinutes, late: row['is_late'] === true };
+      const employee = row['employee'] as LooseRecord | null;
+      return { row, start, workMinutes, breakMinutes, late: row['is_late'] === true, userId: String(row['user_id']), name: String(employee?.['name'] ?? 'Unknown employee'), day: formatCalendarDate(periodStart(start, 'day', config.APP_TIMEZONE)), period: formatCalendarDate(periodStart(start, query.groupBy, config.APP_TIMEZONE)) };
     });
-    const totals = records.reduce((sum, item) => ({ workMinutes: sum.workMinutes + item.workMinutes, breakMinutes: sum.breakMinutes + item.breakMinutes, overtimeMinutes: sum.overtimeMinutes, lateCount: sum.lateCount + Number(item.late), entries: sum.entries + 1 }), { workMinutes: 0, breakMinutes: 0, overtimeMinutes: 0, lateCount: 0, entries: 0 });
-    const rowsByDay = new Map<string, typeof records>();
-    for (const item of records) { const period = new Intl.DateTimeFormat('en-CA', { timeZone: config.APP_TIMEZONE }).format(item.start); rowsByDay.set(period, [...(rowsByDay.get(period) ?? []), item]); }
-    const grouped = [...rowsByDay.entries()].map(([period, items]) => ({ period, userId: null, name: null, workMinutes: items.reduce((s, x) => s + x.workMinutes, 0), breakMinutes: items.reduce((s, x) => s + x.breakMinutes, 0), overtimeMinutes: items.reduce((s, x) => s + Math.max(0, x.workMinutes - 480), 0), lateCount: items.filter((x) => x.late).length, entries: items.length }));
-    return { range: { from: query.from, to: query.to, groupBy: query.groupBy }, totals, rows: grouped, byEmployee: [] };
+    const dailyEmployeeMinutes = new Map<string, number>();
+    for (const item of records) {
+      const key = `${item.userId}:${item.day}`;
+      dailyEmployeeMinutes.set(key, (dailyEmployeeMinutes.get(key) ?? 0) + item.workMinutes);
+    }
+    const overtimeFor = (item: (typeof records)[number]): number => {
+      const key = `${item.userId}:${item.day}`;
+      const dailyMinutes = dailyEmployeeMinutes.get(key) ?? 0;
+      return dailyMinutes > 0 ? Math.max(0, dailyMinutes - 480) * item.workMinutes / dailyMinutes : 0;
+    };
+
+    const summarize = (items: typeof records) => ({
+      workMinutes: items.reduce((sum, item) => sum + item.workMinutes, 0),
+      breakMinutes: items.reduce((sum, item) => sum + item.breakMinutes, 0),
+      overtimeMinutes: items.reduce((sum, item) => sum + overtimeFor(item), 0),
+      lateCount: items.filter((item) => item.late).length,
+      entries: items.length,
+    });
+    const totals = summarize(records);
+    const rowsByPeriod = new Map<string, typeof records>();
+    for (const item of records) rowsByPeriod.set(item.period, [...(rowsByPeriod.get(item.period) ?? []), item]);
+    const grouped = [...rowsByPeriod.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([period, items]) => ({ period, ...summarize(items) }));
+    const recordsByEmployee = new Map<string, typeof records>();
+    for (const item of records) recordsByEmployee.set(item.userId, [...(recordsByEmployee.get(item.userId) ?? []), item]);
+    const byEmployee = [...recordsByEmployee.entries()].map(([userId, items]) => ({ userId, name: items[0]?.name ?? 'Unknown employee', ...summarize(items) })).sort((a, b) => a.name.localeCompare(b.name));
+    return { range: { from: query.from, to: query.to, groupBy: query.groupBy }, totals, rows: grouped, byEmployee };
   });
   app.get('/reports/export', { preHandler: app.requireStaff }, async (request, reply) => {
-    const query = z.object({ from: z.string().datetime(), to: z.string().datetime(), userId: z.string().uuid().optional(), groupBy: z.enum(['day','week','month']).default('day') }).strict().parse(request.query);
+    const query = reportQuerySchema.parse(request.query);
     const params = new URLSearchParams({ from: query.from, to: query.to, groupBy: query.groupBy }); if (query.userId) params.set('userId', query.userId);
     const report = await app.inject({ method: 'GET', url: `/reports/summary?${params.toString()}`, headers: { authorization: request.headers.authorization ?? '' } });
-    const data = report.json<{ totals: LooseRecord; rows: LooseRecord[] }>();
-    const lines = [['Period','Employee','Work minutes','Break minutes','Overtime minutes','Late arrivals','Entries'], ...data.rows.map((row) => [row['period'], row['name'] ?? '', row['workMinutes'], row['breakMinutes'], row['overtimeMinutes'], row['lateCount'], row['entries']])];
+    const data = report.json<{ rows: LooseRecord[]; byEmployee: LooseRecord[] }>();
+    const header = ['Period','Employee','Work minutes','Break minutes','Overtime minutes','Late arrivals','Entries'];
+    const lines: (string | number)[][] = [header,
+      ...data.rows.map((row) => [String(row['period']), '', Number(row['workMinutes']), Number(row['breakMinutes']), Number(row['overtimeMinutes']), Number(row['lateCount']), Number(row['entries'])]),
+      [],
+      ['Employee totals', ...header.slice(1)],
+      ...data.byEmployee.map((row) => ['Selected range', String(row['name']), Number(row['workMinutes']), Number(row['breakMinutes']), Number(row['overtimeMinutes']), Number(row['lateCount']), Number(row['entries'])]),
+    ];
     const csv = `\uFEFF${lines.map((line) => line.map((value) => (awaitImportCsvCell)(String(value))).join(',')).join('\r\n')}`;
     return reply.type('text/csv; charset=utf-8').header('content-disposition', `attachment; filename="report-${query.from.slice(0,10)}_${query.to.slice(0,10)}.csv"`).send(csv);
   });
   app.get('/reports/dashboard', { preHandler: app.requireStaff }, async () => {
     const now = new Date();
-    const cairoToday = new Intl.DateTimeFormat('en-CA', { timeZone: config.APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-    const dayStart = new Date(`${cairoToday}T00:00:00+02:00`);
-    const weekStart = (await import('./lib/time.js')).cairoWeekStart(now);
+    const dayStart = zonedStartOfDay(now, config.APP_TIMEZONE);
+    const weekStart = calendarDateToUtc(periodStart(now, 'week', config.APP_TIMEZONE), config.APP_TIMEZONE);
     const [openResult, lateResult, entriesResult] = await Promise.all([
       supabase.from('time_entries').select('id', { count: 'exact', head: true }).is('clock_out', null),
       supabase.from('time_entries').select('id', { count: 'exact', head: true }).gte('clock_in', dayStart.toISOString()).eq('is_late', true),

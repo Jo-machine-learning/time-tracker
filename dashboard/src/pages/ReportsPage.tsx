@@ -8,23 +8,23 @@ import { API_URL, apiFetch, formatApiError, supabase } from '../lib/api';
 interface ReportSummary {
   totals: { workMinutes: number; breakMinutes: number; overtimeMinutes: number; lateCount: number; entries: number };
   rows: { period: string; workMinutes: number; breakMinutes: number; overtimeMinutes: number; lateCount: number; entries: number }[];
+  byEmployee: { userId: string; name: string; workMinutes: number; breakMinutes: number; overtimeMinutes: number; lateCount: number; entries: number }[];
 }
 
 export function ReportsPage() {
-  const today = new Date().toISOString().slice(0, 10);
-  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
+  const todayCivil = new Date(`${today}T00:00:00Z`);
+  todayCivil.setUTCDate(todayCivil.getUTCDate() - 7);
+  const weekAgo = todayCivil.toISOString().slice(0, 10);
   const [from, setFrom] = useState(weekAgo);
   const [to, setTo] = useState(today);
   const [exporting, setExporting] = useState(false);
-
-  const fromIso = new Date(`${from}T00:00:00Z`).toISOString();
-  const toIso = new Date(`${to}T23:59:59Z`).toISOString();
 
   const report = useQuery({
     queryKey: ['report-summary', from, to],
     queryFn: () =>
       apiFetch<ReportSummary>(
-        `/reports/summary?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&groupBy=day`,
+        `/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&groupBy=day`,
       ),
   });
 
@@ -35,7 +35,7 @@ export function ReportsPage() {
       const { data } = await supabase.auth.getSession();
       const token = data.session?.access_token ?? '';
       const res = await fetch(
-        `${API_URL}/reports/export?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&groupBy=day`,
+        `${API_URL}/reports/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&groupBy=day`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
       if (!res.ok) throw new Error('Could not export CSV report');
@@ -88,6 +88,10 @@ export function ReportsPage() {
             <div style={{ fontSize: 22, fontWeight: 800 }}>{Math.round(totals.breakMinutes)}m</div>
           </div>
           <div className="ci-card">
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Overtime</div>
+            <div style={{ fontSize: 22, fontWeight: 800 }}>{Math.round(totals.overtimeMinutes)}m</div>
+          </div>
+          <div className="ci-card">
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Late arrivals</div>
             <div style={{ fontSize: 22, fontWeight: 800 }}>{totals.lateCount}</div>
           </div>
@@ -130,6 +134,31 @@ export function ReportsPage() {
           </div>
         )}
       </div>
+
+      {(report.data?.byEmployee.length ?? 0) > 0 && (
+        <div className="ci-card" style={{ padding: 0 }}>
+          <div style={{ padding: '18px 20px 0', fontWeight: 700, fontSize: 16 }}>Hours by employee</div>
+          <div className="ci-table-wrap">
+            <table className="ci-table">
+              <thead>
+                <tr><th>Employee</th><th>Work hours</th><th>Breaks (min)</th><th>Overtime (min)</th><th>Late arrivals</th><th>Entries</th></tr>
+              </thead>
+              <tbody>
+                {(report.data?.byEmployee ?? []).map((person) => (
+                  <tr key={person.userId}>
+                    <td style={{ fontWeight: 600 }}>{person.name}</td>
+                    <td>{(person.workMinutes / 60).toFixed(2)}h</td>
+                    <td>{Math.round(person.breakMinutes)}</td>
+                    <td>{Math.round(person.overtimeMinutes)}</td>
+                    <td>{person.lateCount}</td>
+                    <td>{person.entries}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

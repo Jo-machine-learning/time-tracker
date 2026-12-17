@@ -28,7 +28,7 @@ export function EmployeesPage({ currentUserId }: { currentUserId?: string }) {
   const [editTarget, setEditTarget] = useState<EmployeeProfile | null>(null);
   const [resetTarget, setResetTarget] = useState<EmployeeProfile | null>(null);
   const [toggleTarget, setToggleTarget] = useState<EmployeeProfile | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<{ emp: EmployeeProfile; force: boolean } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EmployeeProfile | null>(null);
 
   const profiles = useQuery({
     queryKey: ['profiles'],
@@ -64,21 +64,14 @@ export function EmployeesPage({ currentUserId }: { currentUserId?: string }) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: ({ id, force }: { id: string; force: boolean }) =>
-      apiFetch<{ message: string }>(`/profiles/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
+    mutationFn: (id: string) =>
+      apiFetch<{ message: string }>(`/profiles/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       toast.success('Employee account deleted');
       setDeleteTarget(null);
       void qc.invalidateQueries({ queryKey: ['profiles'] });
     },
-    onError: (err) => {
-      const msg = formatApiError(err);
-      if (msg.includes('attendance or shift history') && deleteTarget && !deleteTarget.force) {
-        setDeleteTarget({ emp: deleteTarget.emp, force: true });
-      } else {
-        toast.error(msg);
-      }
-    },
+    onError: (err) => toast.error(formatApiError(err)),
   });
 
   return (
@@ -210,7 +203,7 @@ export function EmployeesPage({ currentUserId }: { currentUserId?: string }) {
                           <button
                             type="button"
                             disabled={isSelf}
-                            onClick={() => setDeleteTarget({ emp, force: false })}
+                            onClick={() => setDeleteTarget(emp)}
                             title="Delete employee"
                             aria-label={`Delete ${emp.name}`}
                             className="ci-btn ci-btn-danger ci-btn-sm"
@@ -285,14 +278,10 @@ export function EmployeesPage({ currentUserId }: { currentUserId?: string }) {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => deleteTarget && deleteMutation.mutate({ id: deleteTarget.emp.id, force: deleteTarget.force })}
-        title={deleteTarget?.force ? 'Permanently delete employee & history?' : 'Delete employee?'}
-        message={
-          deleteTarget?.force
-            ? `${deleteTarget.emp.name} has existing time entries or shifts. Permanent deletion will erase their account AND all associated attendance history. Consider deactivating instead.`
-            : `Are you sure you want to delete ${deleteTarget?.emp.name}? If they have attendance history, you will be prompted before permanent deletion.`
-        }
-        confirmLabel={deleteTarget?.force ? 'Permanently delete' : 'Delete'}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+        title="Delete employee account?"
+        message={`Delete ${deleteTarget?.name} only if the account has no attendance or shift history. Existing history is protected; deactivate the account instead to preserve it.`}
+        confirmLabel="Delete account"
         danger={true}
         busy={deleteMutation.isPending}
       />

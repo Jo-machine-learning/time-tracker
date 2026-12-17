@@ -124,9 +124,7 @@ export default function Login() {
           </Pressable>
 
           <View style={styles.linkRow}>
-            <Link href="/register" style={[styles.link, { color: colors.primary }]}>
-              Create account
-            </Link>
+            <Text style={[styles.inviteNote, { color: colors.muted }]}>New here? Ask your administrator for an account.</Text>
             <Link href="/forgot" style={[styles.link, { color: colors.primary }]}>
               Forgot password?
             </Link>
@@ -172,6 +170,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   buttonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  linkRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 18 },
+  linkRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 18 },
+  inviteNote: { fontSize: 12, flexShrink: 1 },
   link: { fontSize: 13, fontWeight: '600' },
 });
