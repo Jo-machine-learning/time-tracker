@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, Navigate, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import toast, { Toaster } from 'react-hot-toast';
 import { Activity, CalendarDays, Clock3, LogOut, Moon, Sun } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -15,7 +15,8 @@ function Dashboard(){const {token}=useSession();const q=useQuery({queryKey:['das
 function Entries(){const {token}=useSession();const q=useQuery({queryKey:['entries'],queryFn:()=>api<{data:Record<string,unknown>[]}>('/time-entries?page=1&pageSize=10',token??''),enabled:!!token});return <article className="table"><h3>Recent time entries</h3><table><thead><tr><th>EMPLOYEE</th><th>DATE</th><th>CLOCK IN</th><th>CLOCK OUT</th><th>STATUS</th></tr></thead><tbody>{(q.data?.data??[]).map(row=><tr key={String(row['id'])}><td>{String((row['employee'] as {name?:string}|null)?.name??'Employee')}</td><td>{new Date(String(row['clock_in'])).toLocaleDateString()}</td><td>{new Date(String(row['clock_in'])).toLocaleTimeString()}</td><td>{row['clock_out']?new Date(String(row['clock_out'])).toLocaleTimeString():'—'}</td><td>{String(row['status'])}</td></tr>)}</tbody></table>{q.data?.data.length===0&&<p>No entries yet.</p>}</article>}
 function Placeholder({reports=false}:{reports?:boolean}){return <div className="page"><small>TEAM MANAGEMENT</small><h1>{reports?'Reports':'Shift planner'}</h1><p>{reports?'Hours, overtime, and attendance trends.':'Plan and manage upcoming shifts.'}</p><article className="table empty"><CalendarDays/><h3>Connect your new Supabase project</h3><p>Data and team schedules appear here when configured.</p><button className="primary" onClick={()=>toast('Set up a clean Supabase project first')}>{reports?'Export CSV':'+ Create shift'}</button></article></div>}
 function App(){const {token,user}=useSession();useEffect(()=>{const client=supabase;if(!client)return;const ch=client.channel('changes').on('postgres_changes',{event:'*',schema:'public',table:'time_entries'},()=>window.dispatchEvent(new Event('refresh'))).subscribe();return()=>{void client.removeChannel(ch)}},[]);if(!token||!user||!['admin','manager'].includes(user.role))return <Login/>;return <Shell><Routes><Route path="/" element={<Dashboard/>}/><Route path="/entries" element={<div className="page"><h1>Time entries</h1><Entries/></div>}/><Route path="/shifts" element={<Placeholder/>}/><Route path="/reports" element={<Placeholder reports/>}/><Route path="*" element={<Navigate to="/"/>}/></Routes></Shell>}
-createRoot(document.getElementById('root')!).render(<BrowserRouter><App/><Toaster position="top-right"/></BrowserRouter>);
+const queryClient = new QueryClient();
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App/><Toaster position="top-right"/></BrowserRouter></QueryClientProvider>);
 
 
 
