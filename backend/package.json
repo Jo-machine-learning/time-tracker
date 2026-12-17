@@ -36,6 +36,7 @@
     "vitest": "^3.2.4"
   },
   "overrides": {
-    "light-my-request": "6.1.0"
+    "light-my-request": "6.1.0",
+    "content-disposition": "0.5.4"
   }
 }
