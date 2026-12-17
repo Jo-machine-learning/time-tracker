@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+vercel-import.env
 node_modules
 dist
 coverage
