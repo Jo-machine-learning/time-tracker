@@ -16,16 +16,16 @@
   <rect width="1400" height="360" rx="28" fill="url(#glow)"/>
   <circle cx="1240" cy="180" r="132" fill="#d1fae5" fill-opacity=".08"/>
   <circle cx="1240" cy="180" r="98" fill="#d1fae5" fill-opacity=".08"/>
-  <g fill="none" stroke="#e6fffa" stroke-linecap="round" stroke-width="8" opacity=".95">
-    <path d="M1239 96c-43 0-69 30-69 70 0 15 4 27 10 38"/>
-    <path d="M1239 116c-29 0-48 20-48 49 0 19 5 33 13 48"/>
-    <path d="M1239 137c-16 0-27 11-27 29 0 25 8 45 21 65"/>
-    <path d="M1260 125c17 10 27 27 27 49 0 28-8 54-23 77"/>
-    <path d="M1276 108c25 17 39 42 39 72 0 35-10 66-29 93"/>
-    <path d="M1209 183c1 32 12 60 31 83"/>
-    <path d="M1241 156v25l19 11"/>
+  <g fill="none" stroke="#e6fffa" stroke-linecap="round" stroke-linejoin="round" stroke-width="7" opacity=".97">
+    <path d="M1238 87c-53 0-91 36-91 85 0 35 10 65 29 92"/>
+    <path d="M1238 108c-39 0-70 27-70 64 0 29 8 54 23 76"/>
+    <path d="M1238 129c-26 0-49 18-49 44 0 24 7 44 19 62"/>
+    <path d="M1238 150c-15 0-28 10-28 24 0 21 7 39 18 55"/>
+    <path d="M1255 94c39 8 66 39 66 78 0 39-12 72-34 102"/>
+    <path d="M1252 117c27 8 48 29 48 57 0 31-9 58-26 82"/>
+    <path d="M1249 139c17 7 30 19 30 36 0 24-7 44-19 63"/>
+    <path d="M1244 161c8 5 14 12 14 22 0 19-5 35-13 49"/>
   </g>
-  <circle cx="1241" cy="181" r="4" fill="#e6fffa"/>
   <g fill="#ccfbf1" opacity=".72">
     <circle cx="1092" cy="78" r="4"/><circle cx="1340" cy="92" r="3"/><circle cx="1086" cy="273" r="3"/>
     <circle cx="1362" cy="258" r="4"/><circle cx="1160" cy="315" r="2.5"/><circle cx="1325" cy="320" r="2.5"/>
