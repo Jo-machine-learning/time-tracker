@@ -27,6 +27,10 @@ const profileFor = (user: User, row: LooseRecord | null): LooseRecord => ({ id: 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: 'info', redact: ['req.headers.authorization', 'req.body.password', 'req.body.refresh_token'] }, bodyLimit: 1_048_576 });
   const supabase = createClient(config.SUPABASE_URL, config.SUPABASE_SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  // Keep user auth sessions on a publishable-key client. A sign-in on the privileged
+  // client changes its Authorization header to the user's JWT and makes subsequent
+  // database requests obey that user's RLS policies in a warm serverless instance.
+  const authClient = createClient(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   app.decorate('supabase', supabase);
   app.decorateRequest('principal', null);
   await app.register(helmet);
@@ -40,7 +44,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     const authenticatedUser = data.user;
     const profile = unwrap(await supabase.from('profiles').select('*').eq('id', authenticatedUser.id).maybeSingle()) as LooseRecord | null;
     if (!profile || profile['is_active'] === false) throw new AppError(403, 'Account disabled');
-    request.principal = { id: authenticatedUser.id, email: authenticatedUser.email ?? '', role: String(authenticatedUser.app_metadata['role'] ?? 'employee'), profile };
+    request.principal = { id: authenticatedUser.id, email: authenticatedUser.email ?? '', role: String(profile['role'] ?? 'employee'), profile };
   });
   app.decorate('requireStaff', async (request: FastifyRequest) => {
     await app.authenticate(request);
@@ -61,14 +65,14 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     const creation = await supabase.auth.admin.createUser({ email: body.email, password: body.password, email_confirm: true, user_metadata: { name: body.name } });
     if (creation.error || !creation.data.user) throw new AppError(409, 'Could not create account');
     const created = creation.data;
-    const signed = await supabase.auth.signInWithPassword({ email: body.email, password: body.password });
+    const signed = await authClient.auth.signInWithPassword({ email: body.email, password: body.password });
     if (signed.error || !signed.data.session) throw new AppError(400, 'Could not create session');
     const row = unwrap(await supabase.from('profiles').select('*').eq('id', created.user.id).single()) as LooseRecord;
     return reply.code(201).send({ user: profileFor(created.user, row), session: signed.data.session });
   });
   app.post('/auth/login', { config: { rateLimit: { max: 10 } } }, async (request) => {
     const body = loginSchema.parse(request.body);
-    const { data, error } = await supabase.auth.signInWithPassword(body);
+    const { data, error } = await authClient.auth.signInWithPassword(body);
     if (error || !data.user || !data.session) throw new AppError(401, 'Invalid email or password');
     const row = unwrap(await supabase.from('profiles').select('*').eq('id', data.user.id).single()) as LooseRecord;
     if (row['is_active'] === false) throw new AppError(401, 'Invalid email or password');
@@ -76,13 +80,13 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   });
   app.post('/auth/refresh', async (request) => {
     const body = z.object({ refresh_token: z.string().min(1) }).strict().parse(request.body);
-    const { data, error } = await supabase.auth.refreshSession({ refresh_token: body.refresh_token });
+    const { data, error } = await authClient.auth.refreshSession({ refresh_token: body.refresh_token });
     if (error || !data.session) throw new AppError(401, 'Invalid or expired session');
     return data.session;
   });
   app.post('/auth/forgot-password', { config: { rateLimit: { max: 10 } } }, async (request) => {
     const body = z.object({ email: z.string().email() }).strict().parse(request.body);
-    await supabase.auth.resetPasswordForEmail(body.email);
+    await authClient.auth.resetPasswordForEmail(body.email);
     return { message: 'If the email exists, a reset link has been sent' };
   });
   app.get('/auth/me', { preHandler: app.authenticate }, async (request) => request.principal?.profile);
