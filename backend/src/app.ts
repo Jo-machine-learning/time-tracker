@@ -42,7 +42,15 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   app.decorate('supabase', supabase);
   app.decorateRequest('principal', null);
   await app.register(helmet);
-  await app.register(cors, { origin: config.CORS_ORIGINS.split(',').map((item) => item.trim()), credentials: true });
+  // Explicitly allow the methods used by the dashboard. Browsers send an
+  // OPTIONS preflight before authenticated PATCH/POST/DELETE requests.
+  await app.register(cors, {
+    origin: config.CORS_ORIGINS.split(',').map((item) => item.trim()),
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Accept'],
+    optionsSuccessStatus: 204,
+  });
   await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
   app.decorate('authenticate', async (request: FastifyRequest) => {
     const authorization = request.headers.authorization;
