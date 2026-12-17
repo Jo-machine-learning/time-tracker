@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/clock-in-readme-banner.svg" alt="Clock In — Workforce time, attendance and shift management" width="100%" />
+<img src="docs/clock-in-readme-banner.jpeg" alt="Clock In — Workforce time, attendance and shift management" width="100%" />
 
 ![Expo](https://img.shields.io/badge/mobile-Expo-4630EB?logo=expo&logoColor=white)
 ![API](https://img.shields.io/badge/API-Fastify-111111?logo=fastify&logoColor=white)
@@ -132,6 +132,11 @@ npx expo start
 
 See the package README files for environment variable details and deployment commands.
 
+## 🎥 Demo videos
+
+- Product walkthrough: _Add the recording link here._
+- Strength Showcase (2–3 minutes): _Add the recording link here._
+
 ## 👥 Accounts and access
 
 - Public self-registration is disabled. An administrator creates employee accounts from the dashboard.
@@ -156,4 +161,4 @@ These are the project URLs used during manual testing; availability depends on t
 
 ---
 
-<div align="center">Made for teams that want simple, reliable time tracking. ⏰</div>
+<div align="center">JAW . ©2026</div>
