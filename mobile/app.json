@@ -1,3 +1,41 @@
 {
- "expo":{"name":"Tempo Time Tracker","slug":"tempo-time-tracker","scheme":"timetracker","version":"1.0.0","orientation":"portrait","userInterfaceStyle":"automatic","plugins":["expo-router","expo-secure-store","expo-notifications","expo-image-picker"],"experiments":{"typedRoutes":true},"ios":{"supportsTablet":true},"android":{"package":"com.orderking.timetracker","adaptiveIcon":{"backgroundColor":"#145d53"}},"web":{"bundler":"metro"}}
+  "expo": {
+    "name": "Tempo Time Tracker",
+    "slug": "tempo-time-tracker",
+    "scheme": "timetracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-notifications",
+      "expo-image-picker"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.orderking.timetracker",
+      "adaptiveIcon": {
+        "backgroundColor": "#145d53"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "22b1fd21-968c-43af-8d4d-99122ae98c64"
+      }
+    },
+    "owner": "jawstudio"
+  }
 }
