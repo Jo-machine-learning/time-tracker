@@ -1,2 +1,12 @@
 import { Stack } from 'expo-router';
-export default function RootLayout(){return <Stack screenOptions={{headerShown:false,contentStyle:{backgroundColor:'#f5f7f8'}}}/>}
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useThemeColors } from '../src/theme/tokens';
+
+export default function RootLayout() {
+  const { colors } = useThemeColors();
+  return (
+    <SafeAreaProvider>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
+    </SafeAreaProvider>
+  );
+}
