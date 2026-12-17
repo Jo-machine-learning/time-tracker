@@ -1,0 +1,16 @@
+alter table public.profiles enable row level security;
+alter table public.shifts enable row level security;
+alter table public.time_entries enable row level security;
+alter table public.breaks enable row level security;
+alter table public.break_rules enable row level security;
+create policy profiles_select_self_or_staff on public.profiles for select using(id=auth.uid() or public.is_staff());
+create policy profiles_update_self_or_staff on public.profiles for update using(id=auth.uid() or public.is_staff()) with check(id=auth.uid() or public.is_staff());
+create policy shifts_select_own_or_staff on public.shifts for select using(user_id=auth.uid() or public.is_staff());
+create policy shifts_staff_write on public.shifts for all using(public.is_staff()) with check(public.is_staff());
+create policy entries_select_own_or_staff on public.time_entries for select using(user_id=auth.uid() or public.is_staff());
+create policy entries_staff_update on public.time_entries for update using(public.is_staff()) with check(public.is_staff());
+create policy breaks_select_own_or_staff on public.breaks for select using(public.is_staff() or exists(select 1 from public.time_entries te where te.id=breaks.time_entry_id and te.user_id=auth.uid()));
+create policy break_rules_select_all on public.break_rules for select using(auth.role()='authenticated');
+create policy break_rules_staff_write on public.break_rules for all using(public.is_staff()) with check(public.is_staff());
+alter publication supabase_realtime add table public.time_entries;
+alter publication supabase_realtime add table public.breaks;

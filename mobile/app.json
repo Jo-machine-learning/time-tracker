@@ -1,0 +1,3 @@
+{
+ "expo":{"name":"Tempo Time Tracker","slug":"tempo-time-tracker","scheme":"timetracker","version":"1.0.0","orientation":"portrait","userInterfaceStyle":"automatic","plugins":["expo-router","expo-secure-store","expo-notifications","expo-image-picker"],"experiments":{"typedRoutes":true},"ios":{"supportsTablet":true},"android":{"package":"com.orderking.timetracker","adaptiveIcon":{"backgroundColor":"#145d53"}},"web":{"bundler":"metro"}}
+}

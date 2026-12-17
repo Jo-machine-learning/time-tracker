@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+names=$(git diff --cached --name-only --diff-filter=ACMR)
+if printf '%s\n' "$names" | grep -E '(^|/)(\.env($|\.)|SECRETS)' | grep -v '\.env\.example$' >/dev/null; then
+  echo 'Blocked: secret/env file staged.' >&2
+  exit 1
+fi
+if git diff --cached --unified=0 -- . ':!.githooks/pre-commit' | grep -E -i 'sbp_[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_-]{20,}|sb_publishable_[A-Za-z0-9_-]{20,}|vcp_[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}|JAWProject' >/dev/null; then
+  echo 'Blocked: secret-like value found in staged changes.' >&2
+  exit 1
+fi

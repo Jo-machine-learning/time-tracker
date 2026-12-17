@@ -1,0 +1,9 @@
+{
+  "name": "time-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Connected time clock, REST API, and staff dashboard",
+  "scripts": {
+    "check": "npm run typecheck --prefix backend && npm run lint --prefix backend && npm test --prefix backend && npm run build --prefix dashboard && npm run typecheck --prefix mobile"
+  }
+}

@@ -1,0 +1,2 @@
+export function formatElapsed(start:Date,now:Date):string { const seconds=Math.max(0,Math.floor((now.getTime()-start.getTime())/1000)); const hours=String(Math.floor(seconds/3600)).padStart(2,'0'); const minutes=String(Math.floor(seconds%3600/60)).padStart(2,'0'); const remaining=String(seconds%60).padStart(2,'0'); return `${hours}:${minutes}:${remaining}`; }
+export function errorMessage(value:unknown):string { if(typeof value==='object'&&value!==null&&'message' in value&&typeof value.message==='string')return value.message; return 'Request failed'; }

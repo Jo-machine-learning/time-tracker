@@ -1,0 +1,2 @@
+import { describe,expect,it } from '@jest/globals';import { errorMessage,formatElapsed } from '../src/lib/clock';
+describe('clock helpers',()=>{it('formats elapsed time',()=>expect(formatElapsed(new Date(0),new Date(3_661_000))).toBe('01:01:01'));it('parses API error messages safely',()=>expect(errorMessage({message:'No session'})).toBe('No session'));it('uses a generic error message for unknown values',()=>expect(errorMessage(null)).toBe('Request failed'))});

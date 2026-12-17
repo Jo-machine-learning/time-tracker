@@ -1,0 +1,2 @@
+# Admin dashboard
+Node 20+. Copy `.env.example` to `.env`, configure the public Supabase URL/key and API URL, then run `npm install && npm run dev`. Supabase client is used for auth and Realtime only; API data calls use Fastify. Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Deploy the `dist/` static site to Vercel with only the three `VITE_*` public settings. Never put the server key in this package.
