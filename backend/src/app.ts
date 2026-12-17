@@ -19,7 +19,15 @@ const idSchema = z.object({ id: z.string().uuid() }).strict();
 const requestSchema = z.object({ page: z.coerce.number().int().positive().default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20), from: z.string().datetime().optional(), to: z.string().datetime().optional(), status: z.enum(['pending','approved','corrected']).optional(), userId: z.string().uuid().optional() }).passthrough();
 type LooseRecord = Record<string, unknown>;
 const unwrap = <T>(result: { data: T; error: { message: string; code?: string } | null }): T => {
-  if (result.error) throw new AppError(result.error.code === '23505' || result.error.code === '23P01' ? 409 : 400, result.error.message);
+  if (result.error) {
+    const code = result.error.code;
+    if (code === '23505') throw new AppError(409, 'A conflicting record already exists');
+    if (code === '23P01') throw new AppError(409, 'This shift overlaps with an existing planned shift');
+    if (code === '23503') throw new AppError(400, 'Referenced record was not found');
+    if (code === '23514') throw new AppError(400, 'Input violates data constraints (e.g. shift length or time range)');
+    if (code === '42501') throw new AppError(403, 'You do not have permission to perform this action');
+    throw new AppError(400, 'Request could not be completed. Please check your input.');
+  }
   return result.data;
 };
 const profileFor = (user: User, row: LooseRecord | null): LooseRecord => ({ id: user.id, email: user.email, name: row?.['name'] ?? user.user_metadata['name'] ?? '', role: row?.['role'] ?? user.app_metadata['role'] ?? 'employee', weekly_target_hours: row?.['weekly_target_hours'] ?? 40, avatar_url: row?.['avatar_url'] ?? null });
@@ -58,7 +66,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   });
   const requestLogger = app.log;
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ statusCode: 404, error: 'Not Found', message: 'Route not found' }));
-  if (config.ENABLE_DOCS) { await app.register(swagger, { openapi: { info: { title: 'Time Tracker API', version: '1.0.0' } } }); await app.register(swaggerUi, { routePrefix: '/docs' }); }
+  if (config.ENABLE_DOCS) { await app.register(swagger, { openapi: { info: { title: 'Clock In API', version: '1.0.0' } } }); await app.register(swaggerUi, { routePrefix: '/docs' }); }
   app.get('/health', async () => ({ status: 'ok', time: new Date().toISOString() }));
   app.post('/auth/register', { config: { rateLimit: { max: 10 } } }, async (request, reply) => {
     const body = registerSchema.parse(request.body);
@@ -91,10 +99,58 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   });
   app.get('/auth/me', { preHandler: app.authenticate }, async (request) => request.principal?.profile);
   app.get('/profiles', { preHandler: app.requireStaff }, async (request) => {
-    const query = z.object({ search: z.string().optional() }).passthrough().parse(request.query);
-    let builder = supabase.from('profiles').select('id,name,email,role,weekly_target_hours,avatar_url').order('name');
+    const query = z.object({ search: z.string().optional(), includeInactive: z.string().optional() }).passthrough().parse(request.query);
+    let builder = supabase.from('profiles').select('id,name,email,role,weekly_target_hours,avatar_url,is_active,created_at').order('name');
     if (query.search) builder = builder.ilike('name', `%${query.search}%`);
     return unwrap(await builder);
+  });
+  app.post('/profiles', { preHandler: app.requireStaff }, async (request, reply) => {
+    if (request.principal?.role !== 'admin') throw new AppError(403, 'Admin access required to create employees');
+    const body = z.object({ name: z.string().trim().min(2).max(100), email: z.string().email(), password: z.string().min(8).max(72).regex(/[A-Za-z]/u).regex(/[0-9]/u), role: z.enum(['employee', 'manager', 'admin']).default('employee'), weekly_target_hours: z.number().min(0).max(168).default(40), is_active: z.boolean().default(true) }).strict().parse(request.body);
+    const creation = await supabase.auth.admin.createUser({ email: body.email, password: body.password, email_confirm: true, user_metadata: { name: body.name } });
+    if (creation.error || !creation.data.user) throw new AppError(409, 'Could not create account. Email may already be in use.');
+    const created = creation.data.user;
+    const updated = unwrap(await supabase.from('profiles').update({ name: body.name, email: body.email, role: body.role, weekly_target_hours: body.weekly_target_hours, is_active: body.is_active }).eq('id', created.id).select('id,name,email,role,weekly_target_hours,avatar_url,is_active,created_at').single());
+    return reply.code(201).send(updated);
+  });
+  app.patch('/profiles/:id', { preHandler: app.requireStaff }, async (request) => {
+    if (request.principal?.role !== 'admin') throw new AppError(403, 'Admin access required to update employees');
+    const params = idSchema.parse(request.params);
+    const body = z.object({ name: z.string().trim().min(2).max(100).optional(), email: z.string().email().optional(), role: z.enum(['employee', 'manager', 'admin']).optional(), weekly_target_hours: z.number().min(0).max(168).optional(), is_active: z.boolean().optional() }).strict().parse(request.body);
+    if (params.id === request.principal?.id && (body.is_active === false || (body.role && body.role !== 'admin'))) {
+      throw new AppError(400, 'You cannot deactivate or demote your own admin account');
+    }
+    if (body.email) {
+      const authUpdate = await supabase.auth.admin.updateUserById(params.id, { email: body.email, email_confirm: true });
+      if (authUpdate.error) throw new AppError(409, 'Could not update email. It may already be in use.');
+    }
+    return unwrap(await supabase.from('profiles').update(body).eq('id', params.id).select('id,name,email,role,weekly_target_hours,avatar_url,is_active,created_at').single());
+  });
+  app.post('/profiles/:id/reset-password', { preHandler: app.requireStaff }, async (request) => {
+    if (request.principal?.role !== 'admin') throw new AppError(403, 'Admin access required to reset passwords');
+    const params = idSchema.parse(request.params);
+    const body = z.object({ password: z.string().min(8).max(72).regex(/[A-Za-z]/u).regex(/[0-9]/u) }).strict().parse(request.body);
+    const authUpdate = await supabase.auth.admin.updateUserById(params.id, { password: body.password });
+    if (authUpdate.error) throw new AppError(400, 'Could not reset password');
+    return { message: 'Password updated successfully' };
+  });
+  app.delete('/profiles/:id', { preHandler: app.requireStaff }, async (request) => {
+    if (request.principal?.role !== 'admin') throw new AppError(403, 'Admin access required to delete employees');
+    const params = idSchema.parse(request.params);
+    if (params.id === request.principal?.id) throw new AppError(400, 'You cannot delete your own account');
+    const query = z.object({ force: z.string().optional() }).passthrough().parse(request.query);
+    if (query.force !== 'true') {
+      const [entriesRes, shiftsRes] = await Promise.all([
+        supabase.from('time_entries').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
+        supabase.from('shifts').select('id', { count: 'exact', head: true }).eq('user_id', params.id),
+      ]);
+      if ((entriesRes.count ?? 0) > 0 || (shiftsRes.count ?? 0) > 0) {
+        throw new AppError(409, 'This employee has attendance or shift history. Deactivate the account to preserve records, or confirm permanent deletion.');
+      }
+    }
+    const deleted = await supabase.auth.admin.deleteUser(params.id);
+    if (deleted.error) throw new AppError(400, 'Could not delete employee account');
+    return { message: 'Employee deleted' };
   });
   app.patch('/profiles/me', { preHandler: app.authenticate }, async (request) => {
     const body = z.object({ name: z.string().trim().min(2).max(100).optional(), expo_push_token: z.string().max(500).nullable().optional() }).strict().parse(request.body);
@@ -122,7 +178,13 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     if (query.to) builder = builder.lte('planned_start', query.to);
     return unwrap(await builder);
   });
-  app.post('/shifts', { preHandler: app.requireStaff }, async (request, reply) => reply.code(201).send(unwrap(await supabase.from('shifts').insert({ ...shiftSchema.parse(request.body), created_by: request.principal?.id }).select().single())));
+  app.post('/shifts', { preHandler: app.requireStaff }, async (request, reply) => {
+    const body = shiftSchema.parse(request.body);
+    const diffMs = new Date(body.planned_end).getTime() - new Date(body.planned_start).getTime();
+    if (diffMs <= 0) throw new AppError(400, 'Shift end time must be after start time');
+    if (diffMs > 16 * 3_600_000) throw new AppError(400, 'Shifts cannot exceed 16 hours');
+    return reply.code(201).send(unwrap(await supabase.from('shifts').insert({ ...body, created_by: request.principal?.id }).select().single()));
+  });
   app.patch('/shifts/:id', { preHandler: app.requireStaff }, async (request) => {
     const params = idSchema.parse(request.params);
     const body = z.object({ planned_start: z.string().datetime().optional(), planned_end: z.string().datetime().optional(), location: z.string().trim().min(1).max(120).optional(), status: z.literal('cancelled').optional() }).strict().parse(request.body);

@@ -1,68 +1,97 @@
-import { useEffect, useMemo, useState } from 'react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import toast, { Toaster } from 'react-hot-toast';
-import { Activity, Clock3, LogOut, Moon, Sun } from 'lucide-react';
-import { supabase } from './lib/supabase';
-import { api } from './lib/api';
+import { Toaster } from 'react-hot-toast';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { apiFetch, supabase } from './lib/api';
+import { ThemeProvider } from './lib/theme';
+import { BreakRulesPage } from './pages/BreakRulesPage';
+import { EmployeesPage } from './pages/EmployeesPage';
+import { EntriesPage } from './pages/EntriesPage';
+import { LoginPage } from './pages/LoginPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { ShiftsPage } from './pages/ShiftsPage';
 import './styles.css';
 
-type User = { id: string; email: string; role: string; name: string };
-type Summary = { totals: { workMinutes: number; breakMinutes: number; overtimeMinutes: number; lateCount: number; entries: number }; rows: { period: string; workMinutes: number; breakMinutes: number; overtimeMinutes: number; lateCount: number; entries: number }[] };
-type Entry = { id: string; clock_in: string; clock_out: string | null; status: string; employee?: { name?: string } | null };
-type Shift = { id: string; user_id: string; planned_start: string; planned_end: string; location: string; status: string; employee?: { name?: string } | null };
-type Profile = { id: string; name: string; email: string; role: string };
-type Live = { userId: string; name: string; since: string; onBreak: boolean; location: string | null };
-const queryClient = new QueryClient();
-const dateTime = (value: string) => new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
-const dateOnly = (value: string) => new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00`));
-const isoDaysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: 1, staleTime: 15_000 },
+  },
+});
 
-function useSession() {
- const [token, setToken] = useState<string | null>(null); const [user, setUser] = useState<User | null>(null);
- useEffect(() => { if (!supabase) return; void supabase.auth.getSession().then(({ data }) => { const s = data.session; setToken(s?.access_token ?? null); if (s) setUser({ id: s.user.id, email: s.user.email ?? '', role: String(s.user.app_metadata['role'] ?? 'employee'), name: String(s.user.user_metadata['name'] ?? '') }); }); const { data } = supabase.auth.onAuthStateChange((_e, s) => { setToken(s?.access_token ?? null); if (s) setUser({ id: s.user.id, email: s.user.email ?? '', role: String(s.user.app_metadata['role'] ?? 'employee'), name: String(s.user.user_metadata['name'] ?? '') }); else setUser(null); }); return () => data.subscription.unsubscribe(); }, []);
- return { token, user };
+const PAGE_TITLES: Record<string, string> = {
+  '/': 'Overview',
+  '/employees': 'Employees & Accounts',
+  '/entries': 'Time Entries',
+  '/shifts': 'Shifts',
+  '/reports': 'Reports',
+  '/break-rules': 'Break Rules',
+};
+
+function AppRouter() {
+  const [sessionReady, setSessionReady] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!supabase) {
+      setSessionReady(true);
+      return;
+    }
+    void supabase.auth.getSession().then(({ data }) => {
+      setSignedIn(Boolean(data.session));
+      setSessionReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSignedIn(Boolean(session));
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  const me = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => apiFetch<{ id: string; name: string; email: string; role: string }>('/auth/me'),
+    enabled: signedIn,
+  });
+
+  if (!sessionReady) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+        Loading Clock In…
+      </div>
+    );
+  }
+
+  if (!signedIn) return <LoginPage />;
+
+  const title = PAGE_TITLES[location.pathname] ?? 'Clock In';
+
+  return (
+    <Layout user={me.data ?? null} title={title}>
+      <Routes>
+        <Route path="/" element={<OverviewPage />} />
+        <Route path="/employees" element={<EmployeesPage currentUserId={me.data?.id} />} />
+        <Route path="/entries" element={<EntriesPage />} />
+        <Route path="/shifts" element={<ShiftsPage />} />
+        <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/break-rules" element={<BreakRulesPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
 }
-function Login() {
- const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const nav = useNavigate();
- async function submit(e: React.FormEvent) { e.preventDefault(); const client = supabase; if (!client) { toast.error('Supabase is not configured'); return; } const { data, error } = await client.auth.signInWithPassword({ email, password }); if (error || !data.session) { toast.error('Invalid email or password'); return; } try { const profile = await api<{ role: string }>('/auth/me', data.session.access_token); if (!['admin', 'manager'].includes(profile.role)) { await client.auth.signOut(); toast.error('Staff access only'); return; } nav('/'); } catch { await client.auth.signOut(); toast.error('Could not verify staff access'); } }
- return <main className="login"><form onSubmit={(e) => void submit(e)}><div className="mark"><Clock3 /></div><small>ORDERKING · CAIRO</small><h1>Welcome back</h1><p>Sign in to manage your team’s time.</p><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label><button className="primary">Sign in →</button></form></main>;
-}
-function Shell({ children }: { children: React.ReactNode }) {
- const { user } = useSession(); const [dark, setDark] = useState(false);
- return <div className={dark ? 'shell dark' : 'shell'}><aside><h2>◷ Tempo<span>.</span></h2><div className="workspace">◉ OrderKing Egypt<br /><small> Team workspace</small></div><small className="section">WORKSPACE</small><nav><Link to="/">▦ Overview</Link><Link to="/entries">◷ Time entries</Link><Link to="/shifts">▤ Shifts</Link><Link to="/reports">▥ Reports</Link></nav><footer><b>{user?.name || 'Administrator'}</b><small>{user?.email}</small><button onClick={() => void supabase?.auth.signOut()}><LogOut size={15} /> Sign out</button></footer></aside><main><header>Workspace / <b>Team</b><span><i /> Live data <button aria-label="Toggle theme" onClick={() => setDark(!dark)}>{dark ? <Sun /> : <Moon />}</button></span></header>{children}</main></div>;
-}
-function ErrorMessage({ message }: { message: string }) { return <p className="data-error" role="alert">Could not load live data: {message}</p>; }
-function Dashboard() {
- const { token } = useSession(); const now = new Date(); const from = isoDaysAgo(6); const to = now.toISOString();
- const q = useQuery({ queryKey: ['dashboard-summary', token], queryFn: () => api<{ clockedInNow: number; hoursThisWeek: number; overtimeThisWeek: number; lateToday: number }>('/reports/dashboard', token!), enabled: !!token, refetchInterval: 30000 });
- const week = useQuery({ queryKey: ['dashboard-week', token], queryFn: () => api<Summary>(`/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&groupBy=day`, token!), enabled: !!token, refetchInterval: 30000 });
- const live = useQuery({ queryKey: ['dashboard-live', token], queryFn: () => api<Live[]>('/reports/live', token!), enabled: !!token, refetchInterval: 15000 });
- const entries = useQuery({ queryKey: ['entries', token], queryFn: () => api<{ data: Entry[] }>('/time-entries?page=1&pageSize=10', token!), enabled: !!token, refetchInterval: 30000 });
- const bars = useMemo(() => { const map = new Map((week.data?.rows ?? []).map((r) => [r.period, r.workMinutes])); return Array.from({ length: 7 }, (_, i) => { const d = new Date(Date.now() - (6 - i) * 86_400_000); const key = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(d); return { key, day: new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Africa/Cairo' }).format(d), minutes: map.get(key) ?? 0 }; }); }, [week.data]);
- const maxMinutes = Math.max(60, ...bars.map((b) => b.minutes)); const cards = [['Clocked in now', q.data?.clockedInNow, 'employees'], ['Hours this week', q.data?.hoursThisWeek, 'hrs logged'], ['Overtime this week', q.data?.overtimeThisWeek, 'hrs overtime'], ['Late arrivals today', q.data?.lateToday, 'employees']];
- return <div className="page"><small>{new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'Africa/Cairo' }).format(now).toUpperCase()}</small><h1>Team overview</h1><p>Attendance and hours from your time tracker.</p>{q.error && <ErrorMessage message={q.error.message} />}<section className="cards">{cards.map(([title, value, unit]) => <article key={String(title)}><small>{title}</small><strong>{q.isLoading ? '—' : value ?? '—'}</strong><small>{unit}</small></article>)}</section><section className="panels"><article><h3><Activity /> Team activity</h3><p>Recorded work time · last 7 days</p>{week.error ? <ErrorMessage message={week.error.message} /> : <div className="chart">{bars.map((b) => <div key={b.key} title={`${b.minutes ? (b.minutes / 60).toFixed(1) : 0} hours`} style={{ height: `${Math.max(2, b.minutes / maxMinutes * 100)}%` }}><span>{b.day}</span></div>)}</div>}</article><article><h3>Live attendance <em>● LIVE</em></h3>{live.error ? <ErrorMessage message={live.error.message} /> : live.isLoading ? <p>Loading attendance…</p> : live.data?.length ? live.data.map((person) => <div className="person" key={person.userId}><b>{person.name}</b><small>{person.onBreak ? `On break · since ${dateTime(person.since)}` : `Clocked in · ${dateTime(person.since)}`}</small><label>{person.onBreak ? 'On break' : 'Working'}</label></div>) : <p>No one is clocked in right now.</p>}</article></section><Entries data={entries.data?.data ?? []} loading={entries.isLoading} error={entries.error?.message} /></div>;
-}
-function Entries({ data, loading, error }: { data: Entry[]; loading: boolean; error?: string }) {
- return <article className="table"><h3>Recent time entries</h3>{error && <ErrorMessage message={error} />}<table><thead><tr><th>EMPLOYEE</th><th>DATE</th><th>CLOCK IN</th><th>CLOCK OUT</th><th>STATUS</th></tr></thead><tbody>{data.map((row) => <tr key={row.id}><td>{row.employee?.name ?? 'Employee'}</td><td>{dateOnly(row.clock_in.slice(0, 10))}</td><td>{dateTime(row.clock_in)}</td><td>{row.clock_out ? dateTime(row.clock_out) : 'In progress'}</td><td>{row.status}</td></tr>)}</tbody></table>{loading && <p>Loading entries…</p>}{!loading && !error && data.length === 0 && <p>No time entries have been recorded yet.</p>}</article>;
-}
-function EntriesPage() { const { token } = useSession(); const q = useQuery({ queryKey: ['entries-page', token], queryFn: () => api<{ data: Entry[] }>('/time-entries?page=1&pageSize=100', token!), enabled: !!token }); return <div className="page"><small>WORKSPACE</small><h1>Time entries</h1><p>Clock-in records from your team.</p><Entries data={q.data?.data ?? []} loading={q.isLoading} error={q.error?.message} /></div>; }
-function ShiftsPage() {
- const { token } = useSession(); const qc = useQueryClient(); const [employee, setEmployee] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState(''); const [location, setLocation] = useState('');
- const profiles = useQuery({ queryKey: ['profiles', token], queryFn: () => api<Profile[]>('/profiles', token!), enabled: !!token }); const shifts = useQuery({ queryKey: ['shifts', token], queryFn: () => api<Shift[]>(`/shifts?from=${encodeURIComponent(new Date().toISOString())}`, token!), enabled: !!token });
- async function createShift(e: React.FormEvent) { e.preventDefault(); if (!token || !employee || !start || !end || !location.trim()) return; const startMs = new Date(start).getTime(); const endMs = new Date(end).getTime(); if (endMs <= startMs) { toast.error('Shift end must be after its start.'); return; } if (endMs - startMs > 16 * 60 * 60 * 1000) { toast.error('A shift cannot be longer than 16 hours.'); return; } try { await api('/shifts', token, { method: 'POST', body: JSON.stringify({ user_id: employee, planned_start: new Date(start).toISOString(), planned_end: new Date(end).toISOString(), location: location.trim() }) }); toast.success('Shift created'); setStart(''); setEnd(''); setLocation(''); await qc.invalidateQueries({ queryKey: ['shifts'] }); } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not create shift'); } }
- async function cancelShift(id: string) { if (!token) return; try { await api(`/shifts/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status: 'cancelled' }) }); await qc.invalidateQueries({ queryKey: ['shifts'] }); toast.success('Shift cancelled'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not cancel shift'); } }
- return <div className="page"><small>TEAM MANAGEMENT</small><h1>Shift planner</h1><p>Upcoming shifts loaded from your workspace.</p>{profiles.error && <ErrorMessage message={profiles.error.message} />}<article className="table"><h3>Create a shift</h3><form className="shift-form" onSubmit={(e) => void createShift(e)}><label>Employee<select value={employee} onChange={(e) => setEmployee(e.target.value)} required><option value="">Choose employee</option>{(profiles.data ?? []).filter((p) => p.role === 'employee').map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label><label>Start<input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required /></label><label>End<input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required /></label><label>Location<input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Office" required /></label><button className="primary">Create shift</button></form></article><article className="table"><h3>Upcoming shifts</h3>{shifts.error && <ErrorMessage message={shifts.error.message} />}<table><thead><tr><th>EMPLOYEE</th><th>START</th><th>END</th><th>LOCATION</th><th>STATUS</th><th /></tr></thead><tbody>{(shifts.data ?? []).map((shift) => <tr key={shift.id}><td>{shift.employee?.name ?? 'Employee'}</td><td>{dateTime(shift.planned_start)}</td><td>{dateTime(shift.planned_end)}</td><td>{shift.location}</td><td>{shift.status}</td><td><button onClick={() => void cancelShift(shift.id)}>Cancel</button></td></tr>)}</tbody></table>{shifts.isLoading && <p>Loading shifts…</p>}{!shifts.isLoading && !shifts.error && !shifts.data?.length && <p>No upcoming shifts have been scheduled.</p>}</article></div>;
-}
-function ReportsPage() {
- const { token } = useSession(); const from = isoDaysAgo(30); const to = new Date().toISOString(); const q = useQuery({ queryKey: ['report', token], queryFn: () => api<Summary>(`/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&groupBy=day`, token!), enabled: !!token }); const totals = q.data?.totals;
- return <div className="page"><small>TEAM MANAGEMENT</small><h1>Reports</h1><p>Recorded time and attendance · last 30 days</p>{q.error && <ErrorMessage message={q.error.message} />}<section className="cards">{[['Hours worked', totals ? (totals.workMinutes / 60).toFixed(1) : '—', 'hours'], ['Break time', totals ? (totals.breakMinutes / 60).toFixed(1) : '—', 'hours'], ['Late arrivals', totals?.lateCount ?? '—', 'entries'], ['Completed shifts', totals?.entries ?? '—', 'entries']].map(([title, value, unit]) => <article key={String(title)}><small>{title}</small><strong>{q.isLoading ? '—' : value}</strong><small>{unit}</small></article>)}</section><article className="table"><h3>Daily summary</h3><table><thead><tr><th>DATE</th><th>WORK HOURS</th><th>BREAK HOURS</th><th>OVERTIME</th><th>LATE</th><th>ENTRIES</th></tr></thead><tbody>{(q.data?.rows ?? []).map((row) => <tr key={row.period}><td>{dateOnly(row.period)}</td><td>{(row.workMinutes / 60).toFixed(1)}</td><td>{(row.breakMinutes / 60).toFixed(1)}</td><td>{(row.overtimeMinutes / 60).toFixed(1)}</td><td>{row.lateCount}</td><td>{row.entries}</td></tr>)}</tbody></table>{q.isLoading && <p>Loading report…</p>}{!q.isLoading && !q.error && !q.data?.rows.length && <p>No completed entries are available for this period.</p>}</article></div>;
-}
-function App() {
- const { token, user } = useSession(); const qc = useQueryClient();
- useEffect(() => { const client = supabase; if (!client) return; const ch = client.channel('changes').on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries' }, () => { void qc.invalidateQueries(); }).subscribe(); return () => { void client.removeChannel(ch); }; }, [qc]);
- if (!token || !user || !['admin', 'manager'].includes(user.role)) return <Login />;
- return <Shell><Routes><Route path="/" element={<Dashboard />} /><Route path="/entries" element={<EntriesPage />} /><Route path="/shifts" element={<ShiftsPage />} /><Route path="/reports" element={<ReportsPage />} /><Route path="*" element={<Navigate to="/" />} /></Routes></Shell>;
-}
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App /><Toaster position="top-right" /></BrowserRouter></QueryClientProvider>);
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AppRouter />
+          <Toaster position="top-right" />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ThemeProvider>
+  </StrictMode>,
+);
