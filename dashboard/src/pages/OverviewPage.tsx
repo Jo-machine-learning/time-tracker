@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { AlertCircle, Clock, Flame, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { EmptyState, ErrorBanner, LoadingCards, StatusBadge } from '../components/ui';
-import { apiFetch, formatApiError } from '../lib/api';
+import { apiFetch, formatApiError, supabase } from '../lib/api';
 
 interface DashboardMetrics {
   clockedInNow: number;
@@ -31,6 +32,31 @@ interface TimeEntryRow {
 }
 
 export function OverviewPage() {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+
+    // Keep the dashboard in sync with clock-in/out and break changes while it
+    // is open. The periodic query refresh below remains as a reconnect fallback.
+    const refreshAttendance = () => {
+      void queryClient.invalidateQueries({ queryKey: ['live-attendance'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] });
+      void queryClient.invalidateQueries({ queryKey: ['recent-entries'] });
+    };
+
+    const channel = client
+      .channel('dashboard-live-attendance')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries' }, refreshAttendance)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'breaks' }, refreshAttendance)
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [queryClient]);
+
   const metrics = useQuery({
     queryKey: ['dashboard-metrics'],
     queryFn: () => apiFetch<DashboardMetrics>('/reports/dashboard'),
